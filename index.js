@@ -6,7 +6,8 @@ const { execFileSync, spawn } = require('child_process');
 const https = require('https');
 
 const APP = process.cwd();
-const BIN = path.join(APP, 'bin');
+const BIN = '/tmp/bin';
+const BIN = '/tmp/bin';
 const CORE_PORT = 8081;
 const WS_PATH = '/vmess-argo';
 const UUID = 'b9e84ab7-a6f7-41fd-a6d4-1e06ff987a1f';
@@ -81,14 +82,14 @@ function writeCoreConfig() {
     outbounds: [{ type: 'direct', tag: 'direct' }],
     route: { final: 'direct' }
   };
-  fs.writeFileSync(path.join(APP, 'config.json'), JSON.stringify(cfg));
+  fs.writeFileSync('/tmp/config.json', JSON.stringify(cfg));
 }
 
 function startAndWatch() {
   writeCoreConfig();
   (async () => {
     const core = await ensureCore();
-    if (core) spawn(core, ['run', '-c', path.join(APP, 'config.json')], { stdio: 'ignore' });
+    if (core) spawn(core, ['run', '-c', '/tmp/config.json'], { stdio: 'ignore' });
     else log('core unavailable');
     const edge = await ensureEdge();
     if (edge && TOKEN) spawn(edge, ['tunnel', '--no-autoupdate', '--edge-ip-version', 'auto', '--protocol', 'http2', 'run', '--token', TOKEN], { stdio: 'ignore' });
