@@ -1,8 +1,17 @@
 {
   "name": "web-demo",
   "version": "1.0.0",
+  "description": "A simple node project",
+  "main": "index.js",
+  "author": "",
+  "repository": "",
+  "license": "MIT",
   "private": true,
   "scripts": {
-    "start": "node server.js"
+    "dev": "node index.js",
+    "start": "node index.js"
+  },
+  "engines": {
+    "node": ">=14"
   }
 }
