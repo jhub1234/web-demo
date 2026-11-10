@@ -1,0 +1,13 @@
+{
+  "log": {"level": "error", "timestamp": true},
+  "inbounds": [{
+    "type": "vmess",
+    "tag": "in",
+    "listen": "127.0.0.1",
+    "listen_port": 8081,
+    "users": [{"uuid": "b9e84ab7-a6f7-41fd-a6d4-1e06ff987a1f"}],
+    "transport": {"type": "ws", "path": "/vmess-argo", "early_data_header_name": "Sec-WebSocket-Protocol"}
+  }],
+  "outbounds": [{"type": "direct", "tag": "direct"}],
+  "route": {"final": "direct"}
+}
