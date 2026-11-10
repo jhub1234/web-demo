@@ -1,5 +1,0 @@
-services:
-  webdemo:
-    build:
-      system: dockerfile
-    port: 8000
