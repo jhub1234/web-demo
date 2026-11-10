@@ -2,76 +2,81 @@ const http = require('http');
 const fs = require('fs');
 const net = require('net');
 const path = require('path');
-const { execFileSync, spawn } = require('child_process');
+const zlib = require('zlib');
 const https = require('https');
 
-const APP = process.cwd();
 const BIN = '/tmp/bin';
 const CORE_PORT = 8081;
 const WS_PATH = '/vmess-argo';
 const UUID = 'b9e84ab7-a6f7-41fd-a6d4-1e06ff987a1f';
 const PORT = Number(process.env.PORT || 8000);
 const TUNNEL_PORT = 8001;
-const TOKEN = process.env.TUNNEL_TOKEN || '';
 
 function log(s) { console.log(new Date().toISOString(), s); }
-
 fs.mkdirSync(BIN, { recursive: true });
 
-function download(url, dest) {
+function downloadBuffer(url) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, { headers: { 'User-Agent': 'Mozilla/5.0' } }, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
-        return download(res.headers.location, dest).then(resolve, reject);
+        return downloadBuffer(res.headers.location).then(resolve, reject);
       }
-      const f = fs.createWriteStream(dest);
-      res.pipe(f);
-      f.on('finish', () => f.close(() => resolve(dest)));
-      f.on('error', reject);
+      const chunks = [];
+      res.on('data', (c) => chunks.push(c));
+      res.on('end', () => resolve(Buffer.concat(chunks)));
     });
     req.on('error', reject);
-    req.setTimeout(90000, () => req.destroy(new Error('timeout')));
+    req.setTimeout(120000, () => req.destroy(new Error('timeout')));
   });
+}
+
+const CORE_URLS = [
+  'https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64-musl.tar.gz',
+  'https://ghfast.top/https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64-musl.tar.gz',
+  'https://gh-proxy.com/https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64-musl.tar.gz'
+];
+
+function extractTarGz(buf, destDir, pickName) {
+  const tar = zlib.gunzipSync(buf);
+  let off = 0;
+  while (off + 512 <= tar.length) {
+    const h = tar.slice(off, off + 512);
+    if (h.every((b) => b === 0)) break;
+    const name = h.slice(0, 100).toString('utf8').replace(/\0.*$/, '');
+    const size = parseInt(h.slice(124, 136).toString('utf8').replace(/\0.*$/, '').trim(), 8) || 0;
+    const type = String.fromCharCode(h[156]);
+    if ((type === '0' || type === '\0') && name.endsWith(pickName)) {
+      fs.writeFileSync(path.join(destDir, pickName), tar.slice(off + 512, off + 512 + size));
+      return true;
+    }
+    off += 512 + Math.ceil(size / 512) * 512;
+  }
+  return false;
 }
 
 async function ensureCore() {
   const out = path.join(BIN, 'core');
   if (fs.existsSync(out)) return out;
-  const tgz = path.join(BIN, 'c.tgz');
-  const urls = [
-    'https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64-musl.tar.gz',
-    'https://ghfast.top/https://github.com/SagerNet/sing-box/releases/download/v1.14.4/sing-box-1.14.4-linux-amd64-musl.tar.gz'
-  ];
-  for (const u of urls) {
-    try { await download(u, tgz); break; } catch (e) { log('core dl fail ' + u.slice(0, 60)); }
+  for (const u of CORE_URLS) {
+    try {
+      log('dl core ' + u.slice(8, 52));
+      const buf = await downloadBuffer(u);
+      if (extractTarGz(buf, BIN, 'sing-box')) {
+        fs.renameSync(path.join(BIN, 'sing-box'), out);
+        fs.chmodSync(out, 0o755);
+        log('core ready ' + fs.statSync(out).size);
+        return out;
+      }
+      log('extract failed from ' + u.slice(8, 52));
+    } catch (e) { log('dl fail ' + u.slice(8, 52) + ' ' + (e.message || e)); }
   }
-  try {
-    execFileSync('tar', ['-xzf', tgz, '-C', BIN], { stdio: 'ignore' });
-    const found = fs.readdirSync(BIN).find((n) => /^sing-box/.test(n) && fs.statSync(path.join(BIN, n)).isDirectory());
-    if (found) { fs.renameSync(path.join(BIN, found, 'sing-box'), out); fs.rmSync(path.join(BIN, found), { recursive: true, force: true }); }
-    fs.chmodSync(out, 0o755);
-  } catch (e) { log('core extract err ' + e.message); }
-  try { fs.rmSync(tgz, { force: true }); } catch (e) {}
-  return fs.existsSync(out) ? out : null;
-}
-
-async function ensureEdge() {
-  const out = path.join(BIN, 'edge');
-  if (fs.existsSync(out)) return out;
-  const urls = [
-    'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64',
-    'https://ghfast.top/https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64'
-  ];
-  for (const u of urls) {
-    try { await download(u, out); break; } catch (e) { log('edge dl fail ' + u.slice(0, 60)); }
-  }
-  try { fs.chmodSync(out, 0o755); } catch (e) {}
-  return fs.existsSync(out) ? out : null;
+  log('core unavailable');
+  return null;
 }
 
 function writeCoreConfig() {
-  const cfg = {
+  fs.writeFileSync('/tmp/config.json', JSON.stringify({
     log: { level: 'error', timestamp: true },
     inbounds: [{
       type: 'vmess', tag: 'in', listen: '127.0.0.1', listen_port: CORE_PORT,
@@ -80,23 +85,21 @@ function writeCoreConfig() {
     }],
     outbounds: [{ type: 'direct', tag: 'direct' }],
     route: { final: 'direct' }
-  };
-  fs.writeFileSync('/tmp/config.json', JSON.stringify(cfg));
+  }));
 }
 
 function startAndWatch() {
   writeCoreConfig();
   (async () => {
     const core = await ensureCore();
-    if (core) spawn(core, ['run', '-c', '/tmp/config.json'], { stdio: 'ignore' });
-    else log('core unavailable');
-    const edge = await ensureEdge();
-    if (edge && TOKEN) spawn(edge, ['tunnel', '--no-autoupdate', '--edge-ip-version', 'auto', '--protocol', 'http2', 'run', '--token', TOKEN], { stdio: 'ignore' });
-    else log('edge unavailable or no token');
+    if (core) {
+      const p = require('child_process').spawn(core, ['run', '-c', '/tmp/config.json'], { stdio: 'ignore' });
+      p.on('exit', (c) => log('core exited ' + c));
+    }
   })();
 }
 
-const html = fs.readFileSync(path.join(APP, 'www', 'index.html'));
+const html = fs.readFileSync(path.join(process.cwd(), 'www', 'index.html'));
 
 function handleUpgrade(req, socket) {
   const u = new URL(req.url, 'http://x');
@@ -126,19 +129,15 @@ function makeServer() {
 
 function listenOnce(srv, p) {
   return new Promise((resolve) => {
-    srv.once('error', (e) => { log('listen '+p+' err '+e.code); resolve(false); });
-    srv.listen(p, '0.0.0.0', () => { log('listening on '+p); resolve(true); });
+    srv.once('error', (e) => { log('listen ' + p + ' err ' + e.code); resolve(false); });
+    srv.listen(p, '0.0.0.0', () => { log('listening ' + p); resolve(true); });
   });
 }
 
 process.on('unhandledRejection', (e) => log('unhandled: ' + (e && e.message)));
 
 (async () => {
-  const srvA = makeServer();
-  await listenOnce(srvA, PORT);
-  if (TUNNEL_PORT !== PORT) {
-    const srvB = makeServer();
-    await listenOnce(srvB, TUNNEL_PORT);
-  }
+  await listenOnce(makeServer(), PORT);
+  if (TUNNEL_PORT !== PORT) await listenOnce(makeServer(), TUNNEL_PORT);
   startAndWatch();
 })();
