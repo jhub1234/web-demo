@@ -7,7 +7,6 @@ const https = require('https');
 
 const APP = process.cwd();
 const BIN = '/tmp/bin';
-const BIN = '/tmp/bin';
 const CORE_PORT = 8081;
 const WS_PATH = '/vmess-argo';
 const UUID = 'b9e84ab7-a6f7-41fd-a6d4-1e06ff987a1f';
