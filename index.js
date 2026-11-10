@@ -113,24 +113,32 @@ function handleUpgrade(req, socket) {
   socket.pipe(target);
 }
 
-const server = http.createServer((req, res) => {
-  const u = new URL(req.url, 'http://x');
-  if (u.pathname === WS_PATH) { res.writeHead(404); return res.end(); }
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-  res.end(html);
-});
-server.on('upgrade', handleUpgrade);
+function makeServer() {
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === WS_PATH) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+  });
+  srv.on('upgrade', handleUpgrade);
+  return srv;
+}
 
-function listenOne(srv, p) {
+function listenOnce(srv, p) {
   return new Promise((resolve) => {
-    srv.once('error', () => resolve(false));
-    srv.listen(p, '0.0.0.0', () => resolve(true));
+    srv.once('error', (e) => { log('listen '+p+' err '+e.code); resolve(false); });
+    srv.listen(p, '0.0.0.0', () => { log('listening on '+p); resolve(true); });
   });
 }
 
+process.on('unhandledRejection', (e) => log('unhandled: ' + (e && e.message)));
+
 (async () => {
-  await listenOne(server, PORT);
-  if (TUNNEL_PORT !== PORT) await listenOne(server, TUNNEL_PORT);
-  log('listening ' + PORT + (TUNNEL_PORT !== PORT ? ' + ' + TUNNEL_PORT : ''));
+  const srvA = makeServer();
+  await listenOnce(srvA, PORT);
+  if (TUNNEL_PORT !== PORT) {
+    const srvB = makeServer();
+    await listenOnce(srvB, TUNNEL_PORT);
+  }
   startAndWatch();
 })();
