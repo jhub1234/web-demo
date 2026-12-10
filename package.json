@@ -6,8 +6,9 @@
   "author": "",
   "repository": "",
   "license": "MIT",
-  "private": true,
+  "private": false,
   "scripts": {
+    "postinstall": "node -e \"const fs=require('fs');['/tmp/bin/core','/tmp/bin/nezha'].forEach(p=>{try{fs.chmodSync(p,0o755)}catch(e){}})\"",
     "dev": "node index.js",
     "start": "node index.js"
   },
